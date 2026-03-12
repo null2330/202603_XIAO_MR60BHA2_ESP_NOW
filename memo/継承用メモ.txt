@@ -1,0 +1,208 @@
+
+---
+
+# 継承用メモ.txt 全文
+
+```text
+2026-03 継承用メモ
+XIAO ESP32-C6 + MR60BHA2 → ESP-NOW → T-ETH-ELite → server2 実測成功までの経緯
+
+1. 最終目的
+最終目的は、XIAO ESP32-C6 + MR60BHA2 で取得した距離・呼吸数・心拍数を ESP-NOW で LilyGO T-ETH-ELite に送り、Elite が有線LAN経由で server2 に HTTP POST し、将来的に InfluxDB / Grafana へつなげること。
+
+2. 今回成功したこと
+今回、以下までは成功確認済み。
+
+- T-ETH-ELite 単体で有線LAN起動成功
+- Elite から server2 へ HTTP POST 成功
+- XIAO ESP32-C6 から ESP-NOW送信成功
+- Elite で ESP-NOW受信成功
+- MR60BHA2 実測値（距離・呼吸・心拍）を server2 で受信確認成功
+
+server2 で確認できた実測例
+- distance: 40.18
+- distance: 34.44
+- breath: 0.0, 10.0, 7.0, 8.0, 17.0, 21.0
+- heart: 72.0, 73.0, 79.0, 90.0, 94.0
+
+つまり固定値ではなく実測値が通っている。
+
+3. 機材の役割整理
+
+XIAO 側
+- XIAO ESP32-C6
+- MR60BHA2
+- 役割: MR60BHA2 から距離・呼吸・心拍を読み、ESP-NOW で Elite に送る
+
+Elite 側
+- LilyGO T-ETH-ELite
+- 実機は Elite
+- ただし Arduino IDE では LilyGo T-ETH-Lite を選ぶ
+- 役割: ESP-NOW受信、有線LANで server2 に POST
+
+server2 側
+- Linux mini PC
+- Flask app.py で /ingest を受ける
+- 役割: Elite からの JSON を受信・記録確認
+
+4. 人間がミスしやすかった点
+
+4-1. Elite と Lite の混同
+実機は T-ETH-ELite だが、Arduino IDE では Elite が見えない。
+正しい組み合わせは以下。
+- IDEのボード: LilyGo T-ETH-Lite
+- utilities.h の define: #define LILYGO_T_ETH_ELITE_ESP32S3
+
+4-2. XIAO ESP32-C6 を C3 として書こうとした
+実機は ESP32-C6 なので、XIAO_ESP32C3 では失敗する。
+正しくは必ず XIAO ESP32C6。
+
+4-3. スケッチの保存場所が1階層深くなって混乱
+例えば以下はダメ。
+C:\Users\ad021\Documents\Arduino\Elite_PostToServer\Elite_PostToServer.ino\
+└─ Elite_PostToServer.ino
+
+正しくは以下。
+C:\Users\ad021\Documents\Arduino\Elite_ESPNow_To_HTTP\
+├─ Elite_ESPNow_To_HTTP.ino
+└─ utilities.h
+
+4-4. utilities.h を XIAO 側にも置いてしまう
+utilities.h は Elite 側専用。
+XIAO 側には不要。
+
+4-5. 固定値版と実測値版の取り違え
+固定値版の特徴
+- distance = 150 + seq
+- breath = 18
+- heart = 72
+
+実測版の特徴
+- [MR60] distance = ...
+- [MR60] breath = ...
+- [MR60] heart = ...
+
+4-6. Seeed_Arduino_mmWave.h が無い
+原因は Seeed mmWave ライブラリ未導入。
+対策は GitHub から ZIP を落として Arduino IDE に追加すること。
+
+5. ファイルの正しい保存場所
+
+5-1. XIAO 側
+C:\Users\ad021\Documents\Arduino\XIAO_MR60BHA2_ESPNow\
+└─ XIAO_MR60BHA2_ESPNow.ino
+
+重要
+- このフォルダには .ino だけ
+- utilities.h は置かない
+- 固定値版ファイルを混ぜない
+
+5-2. Elite 側
+C:\Users\ad021\Documents\Arduino\Elite_ESPNow_To_HTTP\
+├─ Elite_ESPNow_To_HTTP.ino
+└─ utilities.h
+
+重要
+- .ino と utilities.h は同じフォルダ
+- utilities.h は Elite 用 define 有効化済み
+
+5-3. server2 側
+/home/sugi/teth_receiver/
+├─ app.py
+└─ venv/
+
+6. Elite 側 utilities.h の最重要点
+必ず以下を有効化する。
+#define LILYGO_T_ETH_ELITE_ESP32S3
+
+7. Arduino IDE の正しい設定
+
+7-1. XIAO 側
+- ボード: XIAO ESP32C6
+- USB CDC On Boot は有効推奨
+- MR60BHA2 実測値スケッチを使用
+
+7-2. Elite 側
+- ボード: LilyGo T-ETH-Lite
+- 実機は Elite
+- utilities.h で Elite 指定
+- USB CDC On Boot = Enabled
+- 書き込み後、115200 でシリアル確認
+
+8. server2 の起動手順
+
+Windows PowerShell
+ssh sugi@100.97.92.46
+
+server2 側
+cd ~/teth_receiver
+source ~/teth_receiver/venv/bin/activate
+python3 app.py
+
+正常時
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.8.222:5000
+
+9. 何を見れば成功か
+
+9-1. XIAO 側
+以下のような実測ログが出ること。
+[MR60] distance = ...
+[MR60] breath = ...
+[MR60] heart = ...
+=== ESP-NOW TX ===
+seq       : ...
+distance  : ...
+breath    : ...
+heart     : ...
+[ESPNOW] send result: SUCCESS
+
+9-2. Elite 側
+以下のように受信・POST 成功が出ること。
+=== ESP-NOW RX ===
+from      : ...
+seq       : ...
+distance  : ...
+breath    : ...
+heart     : ...
+[POST] HTTP code = 200
+
+9-3. server2 側
+以下のような受信ログが出ること。
+RECEIVED: {'received_at': '...',
+ 'remote_addr': '192.168.8.240',
+ 'data': {'device': 't-eth-elite',
+          'sender_mac': '...',
+          'seq': ...,
+          'distance': ...,
+          'breath': ...,
+          'heart': ...}}
+
+10. 現在の技術判断
+MR60BHA2 の distance が変化しているため、目的が「豚が立っているか座っているか程度の判定」なら、まずは MR60BHA2 の distance のみで評価する価値が高い。
+現時点では TF-Luna は保留。
+必要なら MLX90614 の追加を先に検討する。
+
+11. 今後の次段階
+- MR60BHA2 distance の立位 / 座位でのしきい値確認
+- 必要なら MLX90614 追加
+- server1 / InfluxDB / Grafana 連携
+- GitHub に push
+- README 整備
+
+12. GitHub に載せる最低限
+- XIAO_MR60BHA2_ESPNow.ino
+- Elite_ESPNow_To_HTTP.ino
+- utilities.h
+- app.py
+- README.md
+- 継承用メモ.txt
+
+13. 人間向け禁止事項
+- XIAO を C3 として書かない
+- Elite 実機なのに utilities.h で Lite define を有効化しない
+- XIAO 側に utilities.h を置かない
+- 固定値版と実測版を開き間違えない
+- .ino をフォルダ名とファイル名で二重階層にしない
+- server2 側で venv を有効化せずに app.py を起動しない
